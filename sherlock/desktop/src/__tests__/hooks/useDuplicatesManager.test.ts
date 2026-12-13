@@ -149,6 +149,21 @@ describe("useDuplicatesManager", () => {
     expect(findDuplicates).toHaveBeenCalledWith([], 0.85);
   });
 
+  it("onNearEnabledChange(false) re-searches without a near threshold", async () => {
+    const { result } = renderHook(() => useDuplicatesManager(callbacks));
+    await act(async () => {
+      result.current.onNearEnabledChange(true);
+    });
+    expect(result.current.nearEnabled).toBe(true);
+    expect(findDuplicates).toHaveBeenLastCalledWith([], 0.85);
+
+    await act(async () => {
+      result.current.onNearEnabledChange(false);
+    });
+    expect(result.current.nearEnabled).toBe(false);
+    expect(findDuplicates).toHaveBeenLastCalledWith([], null);
+  });
+
   it("onNearThresholdChange triggers re-search", async () => {
     const { result } = renderHook(() => useDuplicatesManager(callbacks));
     await act(async () => {

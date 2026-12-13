@@ -17,15 +17,12 @@ export function useDuplicatesManager({ onError }: DuplicatesManagerCallbacks) {
   const [nearThreshold, setNearThreshold] = useState(0.85);
   const [dupPreviewItems, setDupPreviewItems] = useState<SearchItem[]>([]);
 
-  async function onFindDuplicates(threshold?: number | null) {
+  async function runSearch(threshold: number | null) {
     setDuplicatesMode(true);
     setDuplicatesLoading(true);
     setDuplicatesSelected(new Set());
     try {
-      // Guard: when called as an onClick handler, the first arg is a MouseEvent
-      const safeThreshold = typeof threshold === "number" ? threshold : null;
-      const effectiveThreshold = safeThreshold ?? (nearEnabled ? nearThreshold : null);
-      const resp = await findDuplicates([], effectiveThreshold);
+      const resp = await findDuplicates([], threshold);
       setDuplicatesData(resp);
     } catch (err) {
       onError(errorMessage(err));
@@ -35,14 +32,21 @@ export function useDuplicatesManager({ onError }: DuplicatesManagerCallbacks) {
     }
   }
 
+  function onFindDuplicates(threshold?: number | null) {
+    // Guard: when called as an onClick handler, the first arg is a MouseEvent
+    const explicitThreshold = typeof threshold === "number" ? threshold : null;
+    return runSearch(explicitThreshold ?? (nearEnabled ? nearThreshold : null));
+  }
+
   function onNearEnabledChange(enabled: boolean) {
     setNearEnabled(enabled);
-    onFindDuplicates(enabled ? nearThreshold : null);
+    // Pass the new value directly: `nearEnabled` still holds the old value in this render.
+    runSearch(enabled ? nearThreshold : null);
   }
 
   function onNearThresholdChange(value: number) {
     setNearThreshold(value);
-    onFindDuplicates(value);
+    runSearch(value);
   }
 
   function onToggleFile(fileId: number) {
