@@ -6,7 +6,7 @@ type ImageGridProps = {
   items: SearchItem[];
   selectedIndices: Set<number>;
   focusIndex: number | null;
-  gridRef: RefObject<HTMLDivElement>;
+  gridRef: RefObject<HTMLDivElement | null>;
   onTileClick: (idx: number, e: React.MouseEvent) => void;
   onTileDoubleClick: (idx: number) => void;
   onTileContextMenu: (idx: number, e: React.MouseEvent) => void;

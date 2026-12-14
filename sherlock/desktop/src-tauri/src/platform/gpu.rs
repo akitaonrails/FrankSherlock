@@ -26,10 +26,8 @@ pub struct GpuInfo {
 
 fn detect_system_ram_mib() -> u64 {
     use sysinfo::{MemoryRefreshKind, RefreshKind, System};
-    let sys = System::new_with_specifics(
-        RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
-    );
-    sys.total_memory() / (1024 * 1024)
+    System::new_with_specifics(RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()))
+        .map_or(0, |sys| sys.total_memory() / (1024 * 1024))
 }
 
 /// Detect GPU and system memory information.

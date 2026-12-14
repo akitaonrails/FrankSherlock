@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { JSX } from "react";
 import type { SortField, SortOrder } from "../../types";
 
 type Props = {

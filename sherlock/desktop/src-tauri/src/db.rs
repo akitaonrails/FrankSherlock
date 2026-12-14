@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use jiff::{civil::Date, tz::TimeZone};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OpenFlags, Row};
 use rusqlite_migration::{HookError, Migrations, M};
 
@@ -1979,15 +1979,20 @@ fn normalize_media_types(values: &[String]) -> Vec<String> {
 }
 
 fn parse_date_start_ns(value: &str) -> Option<i64> {
-    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-    let dt = NaiveDateTime::new(date, NaiveTime::MIN);
-    Utc.from_utc_datetime(&dt).timestamp_nanos_opt()
+    parse_date_at_ns(value, 0, 0, 0)
 }
 
 fn parse_date_end_ns(value: &str) -> Option<i64> {
-    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-    let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(23, 59, 59)?);
-    Utc.from_utc_datetime(&dt).timestamp_nanos_opt()
+    parse_date_at_ns(value, 23, 59, 59)
+}
+
+fn parse_date_at_ns(value: &str, hour: i8, minute: i8, second: i8) -> Option<i64> {
+    let date = Date::strptime("%Y-%m-%d", value).ok()?;
+    let time = date
+        .at(hour, minute, second, 0)
+        .to_zoned_datetime(TimeZone::UTC)
+        .ok()?;
+    i64::try_from(time.timestamp().as_nanosecond()).ok()
 }
 
 fn to_fts_query(input: &str) -> String {
@@ -3797,6 +3802,19 @@ mod tests {
 
     use super::*;
     use crate::models::FileRecordUpsert;
+
+    #[test]
+    fn date_filter_boundaries_keep_utc_and_sqlite_nanosecond_ranges() {
+        assert_eq!(parse_date_start_ns("1969-12-31"), Some(-86_400_000_000_000));
+        assert_eq!(parse_date_end_ns("1969-12-31"), Some(-1_000_000_000));
+        assert_eq!(parse_date_start_ns("1970-01-01"), Some(0));
+        assert_eq!(
+            parse_date_start_ns("2024-02-29"),
+            Some(1_709_164_800_000_000_000)
+        );
+        assert_eq!(parse_date_start_ns("2025-02-29"), None);
+        assert_eq!(parse_date_end_ns("2300-01-01"), None);
+    }
 
     fn test_db_path() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("tempdir");

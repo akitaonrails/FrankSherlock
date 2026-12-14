@@ -5,10 +5,12 @@
 //! buffalo_l pack) are downloaded on first use to `~/.local/share/frank_sherlock/models/buffalo_l/`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use image::imageops::FilterType;
 use image::RgbImage;
 use ndarray::{Array2, Array4};
+use ort::environment::Environment;
 use ort::session::Session;
 
 use crate::error::{AppError, AppResult};
@@ -39,6 +41,8 @@ const STRIDES: [u32; 3] = [8, 16, 32];
 
 const BUFFALO_L_URL: &str =
     "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip";
+
+static ORT_ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
 
 /// Standard ArcFace alignment reference points for 112×112 crop.
 const ARCFACE_REF: [[f32; 2]; 5] = [
@@ -84,7 +88,10 @@ pub fn ensure_models(models_dir: &Path) -> AppResult<PathBuf> {
         let mut file = archive
             .by_index(i)
             .map_err(|e| AppError::Config(format!("zip entry error: {e}")))?;
-        let name = file.name().to_string();
+        let name = file
+            .name()
+            .map_err(|e| AppError::Config(format!("zip entry name error: {e}")))?
+            .into_owned();
         for w in &wanted {
             if name.ends_with(w) {
                 let out_path = buffalo_dir.join(w);
@@ -108,25 +115,25 @@ pub fn ensure_models(models_dir: &Path) -> AppResult<PathBuf> {
 
 impl FaceDetector {
     #[allow(dead_code)]
-    pub fn new(models_dir: &Path) -> AppResult<Self> {
+    pub fn new(models_dir: &Path, env: &Environment) -> AppResult<Self> {
         let buffalo_dir = ensure_models(models_dir)?;
-        Self::from_model_dir(&buffalo_dir)
+        Self::from_model_dir(&buffalo_dir, env)
     }
 
     /// Create a detector from a directory that already contains the ONNX model files.
     /// Call `ensure_models()` first to download them if needed.
-    pub fn from_model_dir(buffalo_dir: &Path) -> AppResult<Self> {
+    pub fn from_model_dir(buffalo_dir: &Path, env: &Environment) -> AppResult<Self> {
         let det_path = buffalo_dir.join("det_10g.onnx");
         let rec_path = buffalo_dir.join("w600k_r50.onnx");
 
-        let scrfd_session = Session::builder()
+        let scrfd_session = Session::builder(env)
             .map_err(|e| AppError::Config(format!("SCRFD session builder: {e}")))?
             .with_intra_threads(4)
             .map_err(|e| AppError::Config(format!("SCRFD intra threads: {e}")))?
             .commit_from_file(&det_path)
             .map_err(|e| AppError::Config(format!("SCRFD load failed: {e}")))?;
 
-        let arcface_session = Session::builder()
+        let arcface_session = Session::builder(env)
             .map_err(|e| AppError::Config(format!("ArcFace session builder: {e}")))?
             .with_intra_threads(4)
             .map_err(|e| AppError::Config(format!("ArcFace intra threads: {e}")))?
@@ -585,18 +592,28 @@ pub fn onnxruntime_lib_name() -> &'static str {
     }
 }
 
-/// Initialize ONNX Runtime from a directory containing the shared library.
-/// Must be called before any `ort::Session` creation.
-/// Returns Ok(true) if initialized, Ok(false) if lib not found.
-pub fn init_ort_from_dir(lib_dir: &Path) -> AppResult<bool> {
+/// Get the shared ONNX Runtime environment, initializing it from the bundled
+/// library on first use. Return `None` if the library is missing.
+pub fn init_ort_from_dir(lib_dir: &Path) -> AppResult<Option<Environment>> {
     let lib_path = lib_dir.join(onnxruntime_lib_name());
     if !lib_path.exists() {
-        return Ok(false);
+        return Ok(None);
     }
-    ort::init_from(lib_path)
-        .map_err(|e| AppError::Config(format!("ONNX Runtime init failed: {e}")))?
-        .commit();
-    Ok(true)
+
+    let mut environment = ORT_ENVIRONMENT
+        .lock()
+        .map_err(|_| AppError::Config("ONNX Runtime environment lock failed".into()))?;
+    if let Some(env) = environment.as_ref() {
+        return Ok(Some(env.clone()));
+    }
+
+    let env = ort::init_from(lib_path)
+        .map_err(|e| AppError::Config(format!("Failed to load ONNX Runtime: {e}")))?
+        .with_telemetry(false)
+        .build()
+        .map_err(|e| AppError::Config(format!("Failed to create ONNX Runtime environment: {e}")))?;
+    *environment = Some(env.clone());
+    Ok(Some(env))
 }
 
 // ── Face crop generation ────────────────────────────────────────────
@@ -723,9 +740,8 @@ pub fn embedding_to_blob(embedding: &[f32]) -> Vec<u8> {
 }
 
 pub fn blob_to_embedding(blob: &[u8]) -> Vec<f32> {
-    blob.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
+    let (values, _) = blob.as_chunks::<4>();
+    values.iter().copied().map(f32::from_le_bytes).collect()
 }
 
 pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
@@ -899,14 +915,19 @@ mod tests {
     fn bundled_onnxruntime_is_compatible_with_ort_crate() {
         let lib_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib");
         if !lib_dir.join(onnxruntime_lib_name()).exists() {
-            eprintln!("skipping: ONNX Runtime library not present in lib/");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "ONNX Runtime is missing from lib/"
+            );
             return;
         }
-        let loaded = init_ort_from_dir(&lib_dir).expect("ONNX Runtime init must succeed");
-        assert!(loaded, "library exists but was not loaded");
-        // SessionBuilder::new() performs the OrtApi version handshake.
-        ort::session::builder::SessionBuilder::new()
-            .expect("OrtApi handshake with bundled ONNX Runtime must succeed");
+        for _ in 0..2 {
+            let env = init_ort_from_dir(&lib_dir)
+                .expect("ONNX Runtime init must succeed")
+                .expect("library exists but was not loaded");
+            Session::builder(&env)
+                .expect("session creation with bundled ONNX Runtime must succeed");
+        }
     }
 
     #[test]

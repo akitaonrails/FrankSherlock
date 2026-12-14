@@ -882,7 +882,7 @@ fn collect_image_probes_incremental(
         }
 
         discovered += 1;
-        if discovered % 500 == 0 {
+        if discovered.is_multiple_of(500) {
             let _ = db::update_discovery_progress(db_path, job_id, discovered);
         }
     }

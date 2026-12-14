@@ -26,8 +26,8 @@ type ContentProps = {
   selectedRootName: string | null;
   selectedIndices: Set<number>;
   focusIndex: number | null;
-  gridRef: RefObject<HTMLDivElement>;
-  sentinelRef: RefObject<HTMLDivElement>;
+  gridRef: RefObject<HTMLDivElement | null>;
+  sentinelRef: RefObject<HTMLDivElement | null>;
   onTileClick: (idx: number, e: React.MouseEvent) => void;
   onTileDoubleClick: (idx: number) => void;
   onTileContextMenu: (idx: number, e: React.MouseEvent) => void;

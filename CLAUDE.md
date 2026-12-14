@@ -37,11 +37,11 @@ docs/                   <- App assets (app_icon.png)
 From `sherlock/desktop/`:
 
 ```bash
-npm install                    # frontend deps
+npm ci                         # frontend deps
 cargo build                    # rust backend (from src-tauri/)
-cargo test                     # 322 unit tests
+cargo test --locked            # Rust tests
 npm run tauri:dev              # launch dev mode
-npm run test                   # 299 frontend tests
+npm run test                   # frontend tests
 npm run tauri:build            # produce AppImage/DMG/MSI
 ```
 
@@ -96,10 +96,10 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=wayland,x11 npm run tauri:dev
 
 ```bash
 # Rust (from sherlock/desktop/src-tauri/)
-cargo test                     # 322 tests
+cargo test --locked            # Rust tests
 
 # Frontend (from sherlock/desktop/)
-npm run test                   # 299 tests
+npm run test                   # frontend tests
 ```
 
 Tests cover: JSON parsing fallbacks, thumbnail generation, incremental scan discovery, DB operations (upsert, touch, delete, FTS), query parsing, scan job persistence, platform abstraction, and all UI components. Shared test fixtures live in `src/__tests__/fixtures.ts`.

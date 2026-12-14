@@ -8,7 +8,7 @@ import "./PdfViewer.css";
 
 // Configure pdf.js worker
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  "pdfjs-dist/build/pdf.worker.min.mjs",
+  "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
   import.meta.url,
 ).toString();
 
@@ -137,6 +137,7 @@ export default function PdfViewer({ filePath, className, fileId }: Props) {
         </div>
       )}
       <Document
+        suspense={false}
         file={fileUrl}
         onLoadSuccess={onDocumentLoadSuccess}
         onLoadError={onDocumentLoadError}

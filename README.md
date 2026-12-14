@@ -42,8 +42,8 @@ The MSI installer is not signed with a code-signing certificate. Windows SmartSc
 - Linux, macOS, or Windows
 - [Ollama](https://ollama.com) installed and running (`ollama serve`)
 - NVIDIA GPU recommended on Linux/Windows (RTX series works well with qwen2.5vl:7b); Apple Silicon works natively on macOS
-- Node.js 20+
-- Rust 1.77+
+- Node.js 24.15+ (CI uses Node.js 24.24)
+- Rust 1.95+
 
 ## Ollama model override
 
@@ -108,11 +108,11 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=wayland,x11 npm run tauri:dev
 ## Tests
 
 ```bash
-# Rust (322 tests)
+# Rust
 cd sherlock/desktop/src-tauri
 cargo test
 
-# Frontend (299 tests)
+# Frontend
 cd sherlock/desktop
 npm run test
 ```

@@ -1,14 +1,35 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use pdfium_render::prelude::*;
 
 use crate::error::{AppError, AppResult};
 
+static PDFIUM: Mutex<Option<(PathBuf, Arc<Pdfium>)>> = Mutex::new(None);
+
 /// Load PDFium from the bundled library path.
-fn load_pdfium(lib_dir: &Path) -> AppResult<Pdfium> {
-    let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(lib_dir))
+fn load_pdfium(lib_dir: &Path) -> AppResult<Arc<Pdfium>> {
+    let path = Pdfium::pdfium_platform_library_name_at_path(lib_dir);
+    let mut loaded = PDFIUM
+        .lock()
+        .map_err(|_| AppError::Config("PDFium library lock failed".into()))?;
+    if let Some((loaded_path, pdfium)) = loaded.as_ref() {
+        if loaded_path != &path {
+            return Err(AppError::Config(format!(
+                "PDFium is already loaded from {} instead of {}",
+                loaded_path.display(),
+                path.display()
+            )));
+        }
+        return Ok(Arc::clone(pdfium));
+    }
+
+    // pdfium-render stores one set of bindings for the lifetime of the process.
+    let bindings = Pdfium::bind_to_library(&path)
         .map_err(|e| AppError::Config(format!("Failed to load PDFium library: {e}")))?;
-    Ok(Pdfium::new(bindings))
+    let pdfium = Arc::new(Pdfium::new(bindings));
+    *loaded = Some((path, Arc::clone(&pdfium)));
+    Ok(pdfium)
 }
 
 /// Extract all text from a PDF, concatenating pages with "\n---\n" separators.
@@ -58,9 +79,11 @@ pub fn render_page(
         .load_pdf_from_file(pdf_path, password)
         .map_err(|e| AppError::Config(format!("Failed to open PDF: {e}")))?;
 
+    let pdfium_page_index = PdfPageIndex::try_from(page_index)
+        .map_err(|e| AppError::Config(format!("Invalid PDF page index {page_index}: {e}")))?;
     let page = doc
         .pages()
-        .get(page_index as u16)
+        .get(pdfium_page_index)
         .map_err(|e| AppError::Config(format!("Failed to get page {page_index}: {e}")))?;
 
     let render_config = PdfRenderConfig::new()
@@ -70,9 +93,9 @@ pub fn render_page(
         .render_with_config(&render_config)
         .map_err(|e| AppError::Config(format!("Failed to render page: {e}")))?;
 
-    let img = bitmap.as_image();
-
-    Ok(img)
+    bitmap
+        .as_image()
+        .map_err(|e| AppError::Config(format!("Failed to convert PDF page {page_index}: {e}")))
 }
 
 /// Find first N non-blank page indices. A page is "blank" if rendering at low DPI
@@ -88,7 +111,7 @@ pub fn find_content_pages(
         .load_pdf_from_file(pdf_path, password)
         .map_err(|e| AppError::Config(format!("Failed to open PDF: {e}")))?;
 
-    let page_count = doc.pages().len() as u32;
+    let page_count = doc.pages().len();
     let mut result = Vec::with_capacity(count);
 
     for idx in 0..page_count {
@@ -96,23 +119,25 @@ pub fn find_content_pages(
             break;
         }
 
-        let page = match doc.pages().get(idx as u16) {
+        let page = match doc.pages().get(idx) {
             Ok(p) => p,
             Err(_) => continue,
         };
 
         // Render at low resolution for quick blank detection
         let render_config = PdfRenderConfig::new().set_target_width(100);
-        let bitmap = match page.render_with_config(&render_config) {
-            Ok(b) => b,
+        let img = match page
+            .render_with_config(&render_config)
+            .and_then(|bitmap| bitmap.as_image())
+        {
+            Ok(img) => img,
             Err(_) => {
                 // If rendering fails, assume non-blank
-                result.push(idx);
+                result.push(idx as u32);
                 continue;
             }
         };
 
-        let img = bitmap.as_image();
         let rgba = img.to_rgba8();
         let pixels = rgba.as_raw();
         if pixels.is_empty() {
@@ -131,7 +156,7 @@ pub fn find_content_pages(
         let mean_brightness = total.checked_div(count_pixels).unwrap_or(255);
 
         if mean_brightness <= 250 {
-            result.push(idx);
+            result.push(idx as u32);
         }
     }
 
@@ -184,6 +209,39 @@ pub fn try_passwords(pdf_path: &Path, pdfium_lib: &Path, passwords: &[String]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_pdfium_renders_a_page() {
+        let lib_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("lib");
+        if !lib_dir.join(crate::platform::pdfium_lib_name()).exists() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "PDFium is missing from lib/"
+            );
+            return;
+        }
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let pdf_path = temp_dir.path().join("blank.pdf");
+        {
+            let pdfium = load_pdfium(&lib_dir).unwrap();
+            let mut doc = pdfium.create_new_pdf().unwrap();
+            doc.pages_mut()
+                .create_page_at_end(PdfPagePaperSize::a4())
+                .unwrap();
+            doc.save_to_file(&pdf_path).unwrap();
+        }
+
+        assert_eq!(page_count(&pdf_path, &lib_dir, None).unwrap(), 1);
+        let image = render_page(&pdf_path, 0, 72, &lib_dir, None).unwrap();
+        assert!((595..=596).contains(&image.width()));
+        assert!((841..=843).contains(&image.height()));
+        assert_eq!(
+            find_content_pages(&pdf_path, 1, &lib_dir, None).unwrap(),
+            vec![0]
+        );
+        assert!(render_page(&pdf_path, u32::MAX, 72, &lib_dir, None).is_err());
+    }
 
     #[test]
     fn is_scanned_pdf_detects_empty() {

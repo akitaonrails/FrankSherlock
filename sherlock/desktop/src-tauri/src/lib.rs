@@ -1273,9 +1273,12 @@ fn run_face_detection(
 
     // Phase 2: Initialize ONNX Runtime + load sessions
     set_phase(&progress_arc, root_id, "loading");
-    match face::init_ort_from_dir(ort_lib_dir) {
-        Ok(true) => log::info!("ONNX Runtime loaded from {}", ort_lib_dir.display()),
-        Ok(false) => {
+    let ort_environment = match face::init_ort_from_dir(ort_lib_dir) {
+        Ok(Some(env)) => {
+            log::info!("ONNX Runtime loaded from {}", ort_lib_dir.display());
+            env
+        }
+        Ok(None) => {
             return Err(set_failed(
                 &progress_arc,
                 root_id,
@@ -1292,14 +1295,15 @@ fn run_face_detection(
                 format!("ONNX Runtime init failed: {e}"),
             ));
         }
-    }
-    let mut detector = face::FaceDetector::from_model_dir(&buffalo_dir).map_err(|e| {
-        set_failed(
-            &progress_arc,
-            root_id,
-            format!("Failed to load face detection model: {e}"),
-        )
-    })?;
+    };
+    let mut detector =
+        face::FaceDetector::from_model_dir(&buffalo_dir, &ort_environment).map_err(|e| {
+            set_failed(
+                &progress_arc,
+                root_id,
+                format!("Failed to load face detection model: {e}"),
+            )
+        })?;
 
     // Get list of files to process
     let files = db::list_files_needing_face_scan(db_path, root_id)
