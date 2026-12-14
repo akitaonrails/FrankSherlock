@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { findDuplicates } from "../api";
 import type { DuplicateGroup, DuplicatesResponse, SearchItem } from "../types";
 import { errorMessage } from "../utils";
@@ -16,33 +16,51 @@ export function useDuplicatesManager({ onError }: DuplicatesManagerCallbacks) {
   const [nearEnabled, setNearEnabled] = useState(false);
   const [nearThreshold, setNearThreshold] = useState(0.85);
   const [dupPreviewItems, setDupPreviewItems] = useState<SearchItem[]>([]);
+  const activeRequest = useRef<{ foreground: boolean } | null>(null);
+  const currentNearThreshold = useRef<number | null>(null);
 
-  async function onFindDuplicates(threshold?: number | null) {
-    setDuplicatesMode(true);
-    setDuplicatesLoading(true);
+  async function runSearch(threshold: number | null, { refresh = false } = {}) {
+    // A refresh that supersedes a filter change also owns its error handling.
+    const request = { foreground: !refresh || activeRequest.current?.foreground === true };
+    activeRequest.current = request;
+    if (!refresh) {
+      setDuplicatesMode(true);
+      setDuplicatesLoading(true);
+    }
     setDuplicatesSelected(new Set());
     try {
-      // Guard: when called as an onClick handler, the first arg is a MouseEvent
-      const safeThreshold = typeof threshold === "number" ? threshold : null;
-      const effectiveThreshold = safeThreshold ?? (nearEnabled ? nearThreshold : null);
-      const resp = await findDuplicates([], effectiveThreshold);
-      setDuplicatesData(resp);
+      const resp = await findDuplicates([], threshold);
+      if (activeRequest.current === request) setDuplicatesData(resp);
     } catch (err) {
-      onError(errorMessage(err));
-      setDuplicatesMode(false);
+      if (activeRequest.current === request && request.foreground) {
+        onError(errorMessage(err));
+        setDuplicatesMode(false);
+      }
     } finally {
-      setDuplicatesLoading(false);
+      if (activeRequest.current === request) {
+        activeRequest.current = null;
+        setDuplicatesLoading(false);
+      }
     }
+  }
+
+  function onFindDuplicates(threshold?: number | null) {
+    // Guard: when called as an onClick handler, the first arg is a MouseEvent
+    const explicitThreshold = typeof threshold === "number" ? threshold : null;
+    return runSearch(explicitThreshold ?? currentNearThreshold.current);
   }
 
   function onNearEnabledChange(enabled: boolean) {
     setNearEnabled(enabled);
-    onFindDuplicates(enabled ? nearThreshold : null);
+    const threshold = enabled ? nearThreshold : null;
+    currentNearThreshold.current = threshold;
+    runSearch(threshold);
   }
 
   function onNearThresholdChange(value: number) {
     setNearThreshold(value);
-    onFindDuplicates(value);
+    if (nearEnabled) currentNearThreshold.current = value;
+    runSearch(value);
   }
 
   function onToggleFile(fileId: number) {
@@ -136,12 +154,9 @@ export function useDuplicatesManager({ onError }: DuplicatesManagerCallbacks) {
     setDuplicatesSelected(new Set());
   }
 
-  async function refreshAfterDelete() {
-    setDuplicatesSelected(new Set());
-    try {
-      const resp = await findDuplicates([], nearEnabled ? nearThreshold : null);
-      setDuplicatesData(resp);
-    } catch { /* ignore */ }
+  function refreshAfterDelete() {
+    // Deletion can finish after the user changes the near-search settings.
+    return runSearch(currentNearThreshold.current, { refresh: true });
   }
 
   return {

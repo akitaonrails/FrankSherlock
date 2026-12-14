@@ -149,6 +149,104 @@ describe("useDuplicatesManager", () => {
     expect(findDuplicates).toHaveBeenCalledWith([], 0.85);
   });
 
+  it("onNearEnabledChange(false) re-searches without a near threshold", async () => {
+    const { result } = renderHook(() => useDuplicatesManager(callbacks));
+    await act(async () => {
+      result.current.onNearEnabledChange(true);
+    });
+    expect(result.current.nearEnabled).toBe(true);
+    expect(findDuplicates).toHaveBeenLastCalledWith([], 0.85);
+
+    await act(async () => {
+      result.current.onNearEnabledChange(false);
+    });
+    expect(result.current.nearEnabled).toBe(false);
+    expect(findDuplicates).toHaveBeenLastCalledWith([], null);
+  });
+
+  it.each(["slider", "delete refresh"] as const)(
+    "keeps exact results when an earlier near %s finishes last",
+    async (source) => {
+      const { result } = renderHook(() => useDuplicatesManager(callbacks));
+      await act(async () => {
+        result.current.onNearEnabledChange(true);
+      });
+
+      let resolveNear!: (response: typeof mockDuplicatesResponse) => void;
+      vi.mocked(findDuplicates).mockReturnValueOnce(new Promise((resolve) => {
+        resolveNear = resolve;
+      }));
+      act(() => {
+        if (source === "slider") result.current.onNearThresholdChange(0.9);
+        else void result.current.refreshAfterDelete();
+      });
+      await act(async () => {
+        result.current.onNearEnabledChange(false);
+      });
+
+      const nearGroup = { ...mockDuplicateGroup, groupType: "near" as const, avgSimilarity: 0.95 };
+      await act(async () => {
+        resolveNear({ ...mockDuplicatesResponse, groups: [nearGroup] });
+      });
+      expect(result.current.duplicatesData?.groups).toEqual([mockDuplicateGroup]);
+    },
+  );
+
+  it("ignores an earlier near search error while the exact search is pending", async () => {
+    const { result } = renderHook(() => useDuplicatesManager(callbacks));
+    let rejectNear!: (error: Error) => void;
+    let resolveExact!: (response: typeof mockDuplicatesResponse) => void;
+    vi.mocked(findDuplicates)
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectNear = reject; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveExact = resolve; }));
+
+    act(() => result.current.onNearEnabledChange(true));
+    act(() => result.current.onNearEnabledChange(false));
+    await act(async () => { rejectNear(new Error("near search failed")); });
+
+    expect(callbacks.onError).not.toHaveBeenCalled();
+    expect(result.current.duplicatesMode).toBe(true);
+    expect(result.current.duplicatesLoading).toBe(true);
+
+    await act(async () => { resolveExact(mockDuplicatesResponse); });
+    expect(result.current.duplicatesData).toEqual(mockDuplicatesResponse);
+    expect(result.current.duplicatesLoading).toBe(false);
+  });
+
+  it("refreshes with the current threshold when deletion began before disabling near search", async () => {
+    const { result } = renderHook(() => useDuplicatesManager(callbacks));
+    await act(async () => {
+      result.current.onNearEnabledChange(true);
+    });
+    const { refreshAfterDelete } = result.current;
+    await act(async () => {
+      result.current.onNearEnabledChange(false);
+    });
+
+    await act(async () => { await refreshAfterDelete(); });
+    expect(findDuplicates).toHaveBeenLastCalledWith([], null);
+  });
+
+  it("reports a refresh failure when it supersedes a pending filter change", async () => {
+    const { result } = renderHook(() => useDuplicatesManager(callbacks));
+    await act(async () => {
+      result.current.onNearEnabledChange(true);
+    });
+
+    let resolveExact!: (response: typeof mockDuplicatesResponse) => void;
+    vi.mocked(findDuplicates)
+      .mockReturnValueOnce(new Promise((resolve) => { resolveExact = resolve; }))
+      .mockRejectedValueOnce(new Error("exact refresh failed"));
+
+    act(() => result.current.onNearEnabledChange(false));
+    await act(async () => { await result.current.refreshAfterDelete(); });
+
+    expect(callbacks.onError).toHaveBeenCalledWith("exact refresh failed");
+    expect(result.current.duplicatesMode).toBe(false);
+    expect(result.current.duplicatesLoading).toBe(false);
+    await act(async () => { resolveExact(mockDuplicatesResponse); });
+  });
+
   it("onNearThresholdChange triggers re-search", async () => {
     const { result } = renderHook(() => useDuplicatesManager(callbacks));
     await act(async () => {
