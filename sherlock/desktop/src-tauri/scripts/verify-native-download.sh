@@ -14,17 +14,27 @@ install_native_download() (
     staging="$(mktemp -d "${LIB_DIR}/.${library}.XXXXXX")"
     trap 'rm -rf "$staging"' EXIT
 
+    local archive="${staging}/${url##*/}"
     echo "Downloading ${url}"
-    curl -fSL "$url" -o "${staging}/archive"
+    curl -fSL "$url" -o "$archive"
     if command -v sha256sum >/dev/null; then
-        printf '%s  %s\n' "$checksum" "${staging}/archive" | sha256sum -c -
+        printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -
     else
-        printf '%s  %s\n' "$checksum" "${staging}/archive" | shasum -a 256 -c -
+        printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -
     fi
 
     case "$url" in
-        *.tgz) tar -xzf "${staging}/archive" -C "$staging" ;;
-        *.zip) unzip -q "${staging}/archive" -d "$staging" ;;
+        *.tgz) tar -xzf "$archive" -C "$staging" ;;
+        *.zip)
+            if command -v unzip >/dev/null; then
+                unzip -q "$archive" -d "$staging"
+            else
+                FRANK_NATIVE_ARCHIVE="$(cygpath -w "$archive")" \
+                FRANK_NATIVE_STAGING="$(cygpath -w "$staging")" \
+                    powershell.exe -NoProfile -NonInteractive -Command \
+                    'Expand-Archive -LiteralPath $env:FRANK_NATIVE_ARCHIVE -DestinationPath $env:FRANK_NATIVE_STAGING -ErrorAction Stop'
+            fi
+            ;;
     esac
 
     cp "${staging}/${member}" "${staging}/${filename}"
