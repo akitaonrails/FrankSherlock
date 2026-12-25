@@ -120,27 +120,45 @@ const mockInitApp = vi.fn<() => Promise<InitAppResult | null>>(() => Promise.res
 const mockRefreshRoots = vi.fn(() => Promise.resolve());
 const mockAddTrackedJobId = vi.fn();
 
-vi.mock("../hooks/useScanManager", () => ({
-  useScanManager: () => ({
-    initApp: mockInitApp,
-    refreshRoots: mockRefreshRoots,
-    addTrackedJobId: mockAddTrackedJobId,
-    trackedJobIds: [] as number[],
-    completedJobs: [] as ScanJobStatus[],
-    setCompletedJobs: vi.fn(),
-    activeScans: [] as ScanJobStatus[],
-    pollRuntimeAndScans: vi.fn(),
-    onRescanRoot: vi.fn(),
-    onRefreshRoot: vi.fn(),
-    onPickAndScan: vi.fn(),
-    onCancelScan: vi.fn(),
-    onResumeScan: vi.fn(),
-    onRecheckSetup: vi.fn(),
-    onSetupDownload: vi.fn(),
-    onSetupOcr: vi.fn(),
-    onResumeAllInterrupted: vi.fn(),
-  }),
-}));
+const mockOnScanPath = vi.fn<
+  (path: string, setup: SetupStatus | null, readOnly: boolean) => Promise<string | null>
+>(() => Promise.resolve(null));
+
+vi.mock("../hooks/useScanManager", async () => {
+  const React = await vi.importActual<typeof import("react")>("react");
+  return {
+    useScanManager: (cb: { setSetup: (s: SetupStatus) => void }) => {
+      const [showAddFolder, setShowAddFolder] = React.useState(false);
+      return {
+        initApp: async () => {
+          const result = await mockInitApp();
+          if (result) cb.setSetup(result.setupStatus);
+          return result;
+        },
+        refreshRoots: mockRefreshRoots,
+        addTrackedJobId: mockAddTrackedJobId,
+        trackedJobIds: [] as number[],
+        completedJobs: [] as ScanJobStatus[],
+        setCompletedJobs: vi.fn(),
+        showAddFolder,
+        onOpenAddFolder: vi.fn(() => setShowAddFolder(true)),
+        closeAddFolder: vi.fn(() => setShowAddFolder(false)),
+        onBrowseFolder: vi.fn(() => Promise.resolve(null)),
+        onScanPath: mockOnScanPath,
+        activeScans: [] as ScanJobStatus[],
+        pollRuntimeAndScans: vi.fn(),
+        onRescanRoot: vi.fn(),
+        onRefreshRoot: vi.fn(),
+        onCancelScan: vi.fn(),
+        onResumeScan: vi.fn(),
+        onRecheckSetup: vi.fn(),
+        onSetupDownload: vi.fn(),
+        onSetupOcr: vi.fn(),
+        onResumeAllInterrupted: vi.fn(),
+      };
+    },
+  };
+});
 
 vi.mock("../hooks/useGridNavigation", () => ({
   useGridNavigation: () => {},
@@ -564,5 +582,30 @@ describe("App - default view mode", () => {
     await user.click(screen.getByRole("button", { name: "PDF Passwords" }));
 
     expect(await screen.findByText("Mock PDF Passwords View")).toBeInTheDocument();
+  });
+
+  it("opens Add Folder modal from sidebar + button and submits typed path", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "getCliFolderPath").mockResolvedValue(null);
+    mockInitApp.mockResolvedValueOnce(initResult());
+    renderApp();
+
+    const addBtn = screen.getByTitle("Add folder to scan");
+    await waitFor(() => {
+      expect(addBtn).toBeEnabled();
+    });
+
+    await user.click(addBtn);
+    expect(screen.getByText("Add Folder to Scan")).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText("Folder path"),
+      "~/Pictures/Photos Library.photoslibrary/originals{Enter}",
+    );
+    expect(mockOnScanPath).toHaveBeenCalledWith(
+      "~/Pictures/Photos Library.photoslibrary/originals",
+      expect.objectContaining({ isReady: true }),
+      false,
+    );
   });
 });

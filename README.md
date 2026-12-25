@@ -37,6 +37,16 @@ You also need [Ollama](https://ollama.com) installed and running (`ollama serve`
 
 The MSI installer is not signed with a code-signing certificate. Windows SmartScreen may block it with a "Windows protected your PC" warning. Click "More info" and then "Run anyway" to proceed with installation.
 
+### macOS: Scanning Photos libraries (`.photoslibrary`)
+
+macOS treats `.photoslibrary` folders as packages, so the native folder picker grays them out. Click **+** next to **Folders** in the sidebar and type or paste the folder path directly (tilde expansion is supported), for example:
+
+```text
+~/Pictures/Photos Library.photoslibrary/originals
+```
+
+If macOS blocks access to the Photos library, grant Frank Sherlock permission under **System Settings -> Privacy & Security -> Photos** (or **Full Disk Access**).
+
 ## Requirements (for building from source)
 
 - Linux, macOS, or Windows

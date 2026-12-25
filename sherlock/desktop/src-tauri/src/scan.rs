@@ -1343,4 +1343,37 @@ mod tests {
         assert!(!filenames.contains(&"favicon.png"));
         assert_eq!(probes.len(), 2);
     }
+
+    #[test]
+    fn scans_package_style_photoslibrary_directory() {
+        let root_dir = tempfile::tempdir().expect("tempdir");
+        let db_dir = tempfile::tempdir().expect("dbdir");
+        let db_path = db_dir.path().join("index.sqlite");
+        db::init_database(&db_path).expect("init");
+
+        let originals = root_dir
+            .path()
+            .join("Photos Library.photoslibrary")
+            .join("originals")
+            .join("0");
+        std::fs::create_dir_all(&originals).expect("mkdir");
+        let img = originals.join("IMG_0001.jpg");
+        write_test_image(&img, 0x42);
+
+        // Pass quoted path with surrounding whitespace (matching manual paste into AddFolderModal)
+        let library_root = root_dir
+            .path()
+            .join("Photos Library.photoslibrary")
+            .join("originals");
+        let pasted_input = format!("  \"{}\"  ", library_root.display());
+
+        let job = start_or_resume_scan_job(&db_path, &pasted_input).expect("start job");
+        let ctx = make_scan_context(&db_path);
+        let summary = run_scan_job_internal(&ctx, job.id, None, None, true).expect("scan");
+        assert_eq!(summary.added, 1);
+
+        let indexed = db::load_existing_files(&db_path, job.root_id).expect("load");
+        let paths: Vec<&str> = indexed.iter().map(|f| f.rel_path.as_str()).collect();
+        assert_eq!(paths, vec!["0/IMG_0001.jpg"]);
+    }
 }

@@ -235,14 +235,31 @@ fn validate_model_tag(model: &str) -> AppResult<()> {
     }
 }
 
+/// Strip a single pair of matching outer quotes (`"..."` or `'...'`) when users
+/// paste shell/Finder-copied paths, unless the raw path literally exists as-is.
+fn strip_matching_outer_quotes(s: &str) -> &str {
+    if s.len() >= 2 {
+        let bytes = s.as_bytes();
+        let first = bytes[0];
+        let last = bytes[bytes.len() - 1];
+        if ((first == b'"' && last == b'"') || (first == b'\'' && last == b'\''))
+            && !Path::new(s).exists()
+        {
+            return s[1..s.len() - 1].trim();
+        }
+    }
+    s
+}
+
 /// Expand `~`, canonicalize, and validate that the result is a directory.
 ///
 /// Handles:
+/// - Leading/trailing whitespace and pasted matching outer quotes
 /// - `~` and `~/...` (and `~\...` on Windows) expansion via `dirs::home_dir()`
 /// - Trailing slashes, `.`, `..`, symlinks (via `canonicalize()`)
 /// - Validates the resolved path is a directory
 pub fn expand_and_canonicalize(raw: &str) -> AppResult<PathBuf> {
-    let trimmed = raw.trim();
+    let trimmed = strip_matching_outer_quotes(raw.trim());
     if trimmed.is_empty() {
         return Err(AppError::InvalidPath("empty path".into()));
     }
@@ -276,19 +293,18 @@ pub fn expand_and_canonicalize(raw: &str) -> AppResult<PathBuf> {
     Ok(canonical)
 }
 
+/// Canonicalize a scan root path (supporting `~`, whitespace, and pasted outer
+/// quotes) and verify the directory itself can be read.
 pub fn canonical_root_path(path: &str) -> AppResult<PathBuf> {
-    let root = Path::new(path);
-    if !root.exists() {
-        return Err(AppError::InvalidPath(format!(
-            "path does not exist: {path}"
-        )));
-    }
-    if !root.is_dir() {
-        return Err(AppError::InvalidPath(format!(
-            "path is not a directory: {path}"
-        )));
-    }
-    Ok(dunce::canonicalize(root)?)
+    let canonical = expand_and_canonicalize(path)?;
+    std::fs::read_dir(&canonical).map_err(|e| {
+        AppError::InvalidPath(format!(
+            "cannot read directory '{}': {}",
+            canonical.display(),
+            e
+        ))
+    })?;
+    Ok(canonical)
 }
 
 #[cfg(test)]
@@ -364,6 +380,80 @@ mod tests {
         std::fs::write(&file, "hello").expect("write");
         let err = expand_and_canonicalize(file.to_str().unwrap());
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn expand_and_canonicalize_strips_matching_quotes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let expected = dunce::canonicalize(dir.path()).expect("canon");
+
+        let double_quoted = format!("  \"{}\"  ", dir.path().display());
+        assert_eq!(
+            expand_and_canonicalize(&double_quoted).expect("double quoted"),
+            expected
+        );
+
+        let single_quoted = format!("'{}'", dir.path().display());
+        assert_eq!(
+            expand_and_canonicalize(&single_quoted).expect("single quoted"),
+            expected
+        );
+    }
+
+    #[test]
+    fn expand_and_canonicalize_rejects_quoted_empty() {
+        assert!(expand_and_canonicalize("\"\"").is_err());
+        assert!(expand_and_canonicalize("  '   '  ").is_err());
+    }
+
+    #[test]
+    fn canonical_root_path_expands_tilde_and_trims() {
+        if let Some(home) = dirs::home_dir() {
+            if home.is_dir() && std::fs::read_dir(&home).is_ok() {
+                let result = canonical_root_path("  ~  ").expect("tilde root");
+                assert_eq!(result, dunce::canonicalize(&home).expect("canon"));
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_root_path_handles_macos_package_style_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let originals = dir
+            .path()
+            .join("Photos Library.photoslibrary")
+            .join("originals");
+        std::fs::create_dir_all(&originals).expect("mkdir");
+
+        let quoted = format!("\"{}\"", originals.display());
+        let result = canonical_root_path(&quoted).expect("package subdir");
+        assert_eq!(result, dunce::canonicalize(&originals).expect("canon"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_root_path_rejects_unreadable_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let locked = dir.path().join("locked_library");
+        std::fs::create_dir(&locked).expect("mkdir");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+
+        // root bypasses DAC; skip instead of false-failing when running as root.
+        if std::fs::read_dir(&locked).is_ok() {
+            let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755));
+            return;
+        }
+
+        let err = canonical_root_path(locked.to_str().expect("str"));
+        let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755));
+        assert!(err.is_err(), "unreadable root directory must be rejected");
+        let msg = err.unwrap_err().to_string();
+        assert!(
+            msg.contains("cannot read directory"),
+            "unexpected error: {msg}"
+        );
     }
 
     #[test]

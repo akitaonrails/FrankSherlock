@@ -1,0 +1,53 @@
+/* ── Add folder modal ─────────────────────────────────────── */
+.add-folder-modal {
+  width: min(520px, 92%);
+}
+
+.add-folder-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.add-folder-input-row input {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.add-folder-browse-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.add-folder-browse-btn:hover {
+  border-color: var(--border-focus);
+}
+
+.add-folder-browse-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.add-folder-hint {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  margin: 0 0 10px;
+}
+
+.add-folder-hint code {
+  background: var(--bg-input);
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+}

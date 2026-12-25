@@ -40,6 +40,7 @@ import PropertiesModal from "./components/modals/PropertiesModal";
 import ModelInfoModal from "./components/modals/ModelInfoModal";
 import CreateAlbumModal from "./components/modals/CreateAlbumModal";
 import CreateSmartFolderModal from "./components/modals/CreateSmartFolderModal";
+import AddFolderModal from "./components/modals/AddFolderModal";
 import { useToast } from "./hooks/useToast";
 import { useUserConfig } from "./hooks/useUserConfig";
 import { useGridColumns } from "./hooks/useGridColumns";
@@ -216,7 +217,7 @@ export default function App() {
   usePolling(POLL_MS, scanManager.pollRuntimeAndScans, [scanManager.trackedJobIds]);
   useInfiniteScroll(sentinelRef, onLoadMore, [items.length, total, loadingMore]);
 
-  const hasModalOpen = !!(confirmDeleteFiles || renameItem || editMetadataItem || propertiesItem || albumManager.showCreateAlbum || smartFolderManager.showCreateSmartFolder);
+  const hasModalOpen = !!(confirmDeleteFiles || renameItem || editMetadataItem || propertiesItem || albumManager.showCreateAlbum || smartFolderManager.showCreateSmartFolder || scanManager.showAddFolder);
 
   const onRequestDelete = useCallback(() => {
     const filesToDelete = [...selectedIndices].sort((a, b) => a - b)
@@ -674,6 +675,13 @@ export default function App() {
           onConfirm={handleCreateSmartFolderConfirm}
         />
       )}
+      {scanManager.showAddFolder && (
+        <AddFolderModal
+          onBrowse={scanManager.onBrowseFolder}
+          onConfirm={(folderPath) => scanManager.onScanPath(folderPath, setup, readOnly)}
+          onCancel={scanManager.closeAddFolder}
+        />
+      )}
 
       {/* ── Titlebar ── */}
       <Titlebar
@@ -727,7 +735,7 @@ export default function App() {
             copyFilesToClipboard([root.rootPath]).catch(() => {});
             setNotice(`Copied path: ${root.rootPath}`);
           }}
-          onPickAndScan={() => scanManager.onPickAndScan(setup, readOnly)}
+          onPickAndScan={() => scanManager.onOpenAddFolder(setup, readOnly)}
           onCancelScan={(scan) => scanManager.onCancelScan(scan, readOnly)}
           onResumeScan={(scan) => scanManager.onResumeScan(scan, readOnly)}
           onSelectAlbum={handleSelectAlbum}

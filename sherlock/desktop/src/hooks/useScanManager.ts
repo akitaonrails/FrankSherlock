@@ -61,6 +61,7 @@ export function useScanManager(cb: ScanManagerCallbacks) {
   const [activeScans, setActiveScans] = useState<ScanJobStatus[]>([]);
   const [trackedJobIds, setTrackedJobIds] = useState<number[]>([]);
   const [completedJobs, setCompletedJobs] = useState<ScanJobStatus[]>([]);
+  const [showAddFolder, setShowAddFolder] = useState(false);
   const lastProcessedRef = useRef(0);
 
   const refreshRoots = useCallback(async () => {
@@ -167,24 +168,54 @@ export function useScanManager(cb: ScanManagerCallbacks) {
     }
   }
 
-  async function onPickAndScan(setup: SetupStatus | null, readOnly: boolean) {
+  function onOpenAddFolder(setup: SetupStatus | null, readOnly: boolean) {
     if (readOnly) return;
     if (setup && !setup.isReady) {
       cb.setError("Setup is incomplete. Finish Ollama setup before starting scans.");
       return;
     }
+    setShowAddFolder(true);
+  }
+
+  function closeAddFolder() {
+    setShowAddFolder(false);
+  }
+
+  async function onBrowseFolder(): Promise<string | null> {
     try {
       const selected = await open({ directory: true, multiple: false, title: "Select folder to scan" });
-      if (!selected) return;
+      return typeof selected === "string" ? selected : null;
+    } catch (err) {
+      cb.setError(errorMessage(err));
+      return null;
+    }
+  }
+
+  async function onScanPath(
+    rawPath: string,
+    setup: SetupStatus | null,
+    readOnly: boolean,
+  ): Promise<string | null> {
+    if (readOnly) return "Database is read-only";
+    if (setup && !setup.isReady) {
+      const msg = "Setup is incomplete. Finish Ollama setup before starting scans.";
+      cb.setError(msg);
+      return msg;
+    }
+    const trimmed = rawPath.trim();
+    if (!trimmed) return "Folder path cannot be empty";
+    try {
       setCompletedJobs([]);
-      const job = await startScan(selected as string);
+      const job = await startScan(trimmed);
       setTrackedJobIds((prev) => [...prev, job.id]);
       lastProcessedRef.current = 0;
+      setShowAddFolder(false);
       cb.setNotice(`Scan started for ${basename(job.rootPath)}`);
       await refreshRoots();
       await pollRuntimeAndScans();
+      return null;
     } catch (err) {
-      cb.setError(errorMessage(err));
+      return errorMessage(err);
     }
   }
 
@@ -298,9 +329,13 @@ export function useScanManager(cb: ScanManagerCallbacks) {
     trackedJobIds,
     completedJobs,
     setCompletedJobs,
+    showAddFolder,
+    onOpenAddFolder,
+    closeAddFolder,
+    onBrowseFolder,
+    onScanPath,
     pollRuntimeAndScans,
     initApp,
-    onPickAndScan,
     onRescanRoot,
     onRefreshRoot,
     onCancelScan,
