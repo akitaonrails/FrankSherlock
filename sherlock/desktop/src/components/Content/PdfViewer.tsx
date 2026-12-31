@@ -12,6 +12,14 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
+// Character maps for Chinese, Japanese and Korean text and decoders for scanned
+// pages, shipped by the pdfjsAssets plugin in vite.config.ts. Keep this object
+// outside the component: react-pdf reloads the file when `options` changes.
+const PDF_OPTIONS = {
+  cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
+  wasmUrl: `${import.meta.env.BASE_URL}pdfjs/wasm/`,
+};
+
 type Props = {
   filePath: string;
   className?: string;
@@ -139,6 +147,7 @@ export default function PdfViewer({ filePath, className, fileId }: Props) {
       <Document
         suspense={false}
         file={fileUrl}
+        options={PDF_OPTIONS}
         onLoadSuccess={onDocumentLoadSuccess}
         onLoadError={onDocumentLoadError}
         onPassword={handlePassword}

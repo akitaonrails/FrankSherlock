@@ -9,15 +9,18 @@ const mockedInvoke = vi.mocked(invoke);
 // Capture the onPassword callback passed to Document
 let capturedOnPassword: ((cb: (pw: string | null) => void, reason: number) => void) | undefined;
 let capturedOnLoadSuccess: ((result: { numPages: number }) => void) | undefined;
+let capturedOptions: unknown[] = [];
 
 vi.mock("react-pdf", () => ({
-  Document: ({ children, onPassword, onLoadSuccess }: {
+  Document: ({ children, options, onPassword, onLoadSuccess }: {
     children: React.ReactNode;
+    options?: unknown;
     onPassword?: (cb: (pw: string | null) => void, reason: number) => void;
     onLoadSuccess?: (result: { numPages: number }) => void;
   }) => {
     capturedOnPassword = onPassword;
     capturedOnLoadSuccess = onLoadSuccess;
+    capturedOptions.push(options);
     return <div data-testid="pdf-document">{children}</div>;
   },
   Page: ({ pageNumber }: { pageNumber: number }) => (
@@ -36,6 +39,7 @@ describe("PdfViewer", () => {
     vi.clearAllMocks();
     capturedOnPassword = undefined;
     capturedOnLoadSuccess = undefined;
+    capturedOptions = [];
     mockedInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "list_pdf_passwords") return [];
       return null;
@@ -45,6 +49,18 @@ describe("PdfViewer", () => {
   it("renders PDF document", () => {
     render(<PdfViewer filePath="/test/doc.pdf" />);
     expect(screen.getByTestId("pdf-document")).toBeInTheDocument();
+  });
+
+  it("tells pdf.js where its character maps and image decoders are", () => {
+    const { rerender } = render(<PdfViewer filePath="/test/scan.pdf" />);
+    rerender(<PdfViewer filePath="/test/other.pdf" />);
+
+    expect(capturedOptions[0]).toEqual({
+      cMapUrl: "/pdfjs/cmaps/",
+      wasmUrl: "/pdfjs/wasm/",
+    });
+    // A new object on each render would make react-pdf reload the file.
+    expect(new Set(capturedOptions).size).toBe(1);
   });
 
   it("shows password prompt when onPassword fires with no saved passwords", async () => {
